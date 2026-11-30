@@ -54,7 +54,7 @@ struct CommandPaletteView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search snippets, macros and actions", text: $query)
                     .textFieldStyle(.plain).font(.title3).focused($searchFocused)
                     .background(InputFocusOnPresentation(enabled: true) { searchFocused = true })

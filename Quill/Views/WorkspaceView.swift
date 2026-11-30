@@ -7,26 +7,29 @@ struct WorkspaceView: View {
     let expansion: ExpansionController?
     var body: some View {
         Group {
-            if (store.destination == .settings) {
+            if store.destination == .settings {
                 NavigationSplitView {
                     SidebarView(store: store)
                         .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
                 } detail: {
                     SettingsView(preferences: preferences, store: store, updates: updates, expansion: expansion)
                 }.navigationSplitViewStyle(.balanced)
-            } else if (store.destination == .macros) { CustomMacrosView(store: store) }
+            } else if store.destination == .macros { CustomMacrosView(store: store) }
             else { LibraryView(store: store) }
         }
         .safeAreaInset(edge: .top) {
-            if !store.recoveredDrafts.isEmpty {
-                HStack {
-                    Label("Unsaved edits are available to recover", systemImage: "clock.arrow.circlepath")
-                    Spacer()
-                    Button("Review…") { store.showDraftRecovery = true }
-                }.font(.callout).padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
-            }
-            if let message = store.draftRecoveryMessage {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout).padding(10)
+            VStack(spacing: 0) {
+                if !store.recoveredDrafts.isEmpty {
+                    HStack {
+                        Label("Unsaved edits are available to recover", systemImage: "clock.arrow.circlepath")
+                        Spacer()
+                        Button("Review…") { store.showDraftRecovery = true }
+                    }.font(.callout).padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
+                }
+                if let message = store.draftRecoveryMessage {
+                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                        .font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
+                }
             }
         }
         .onOpenURL { url in

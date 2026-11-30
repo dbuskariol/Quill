@@ -88,7 +88,7 @@ final class LibraryDatabase {
         let finish = sqlite3_backup_finish(backup)
         guard step == SQLITE_DONE, finish == SQLITE_OK else { throw LibraryError.invalid("Could not finish a consistent library backup. Retry after other operations finish.") }
     }
-    func transaction<T>(isolation: isolated (any Actor)? = #isolation, _ operation: () throws -> T) throws -> T {
+    func transaction<T>(_ operation: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE")
         do { let result = try operation(); try execute("COMMIT"); return result }
         catch { try? execute("ROLLBACK"); throw error }

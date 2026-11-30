@@ -118,7 +118,7 @@ import Carbon
         var original = selection
         if let value = AXValueCreate(.cfRange, &original) { _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) }
     }
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value

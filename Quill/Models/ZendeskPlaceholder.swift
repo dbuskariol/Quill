@@ -28,10 +28,11 @@ struct ZendeskPlaceholder: Identifiable {
         let parts = expression.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         return parts.first.map(isValid) == true && parts.dropFirst().allSatisfy { !$0.isEmpty }
     }
+    private static let expressionRegex = try! NSRegularExpression(pattern: #"\{\{([^{}]+)\}\}"#)
+
     static func expressions(in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: #"\{\{([^{}]+)\}\}"#) else { return [] }
         var seen: Set<String> = []
-        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+        return expressionRegex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             guard let range = Range(match.range(at: 1), in: text) else { return nil }
             let value = String(text[range])
             return isExpression(value) && seen.insert(value).inserted ? value : nil

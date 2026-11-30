@@ -47,7 +47,6 @@ struct LibraryView: View {
                     .help("New Snippet (⌘N)").disabled(store.isBusy || !store.isLoaded)
             }
         }
-        .frame(minWidth: 940, minHeight: 580)
         .onChange(of: store.visible.map(\.id)) { _, ids in
             if !ids.contains(store.selectedID ?? UUID()) { store.selectedID = ids.first }
         }

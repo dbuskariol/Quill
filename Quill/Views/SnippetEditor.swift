@@ -88,10 +88,9 @@ struct SnippetEditor: View {
         }
         .navigationTitle(draft.title)
         .disabled(store.isBusy)
-        .sheet(isPresented: $showZendesk) { ZendeskPlaceholderPicker { insertMacro($0) } }
+        .sheet(isPresented: $showZendesk) { ZendeskPlaceholderPicker { templateEditor.insert($0) } }
         .onChange(of: draft) { _, value in store.drafts[value.id] = store.library.snippets.contains(value) ? nil : value }
         .onChange(of: original) { _, value in if store.drafts[original.id] == nil { draft = value } }
         .onChange(of: store.drafts[original.id]) { _, value in if let value, value != draft { draft = value } }
     }
-    private func insertMacro(_ token: String) { templateEditor.insert(token) }
 }

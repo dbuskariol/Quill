@@ -161,11 +161,7 @@ enum TemplateRenderer {
                 switch token {
                 case let .text(value): output += value
                 case .date, .time:
-                    let formatter = DateFormatter()
-                    formatter.locale = Locale(identifier: "en_US_POSIX")
-                    formatter.timeZone = context.timeZone
-                    formatter.dateFormat = token == .date ? "yyyy-MM-dd" : "HH:mm"
-                    output += formatter.string(from: context.date)
+                    output += formatDate(context.date, format: token == .date ? "yyyy-MM-dd" : "HH:mm")
                 case let .field(name):
                     try register(TemplateField(name: name))
                     output += literal(context.fields[name] ?? "‹\(name)›")

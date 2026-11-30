@@ -15,6 +15,7 @@ struct TextExpanderImportView: View {
     @State private var review: (imported: Int, skipped: Int)?
     @State private var reviewError: String?
     @State private var conflictAbbreviations: Set<String> = []
+    @State private var loadTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -98,9 +99,10 @@ struct TextExpanderImportView: View {
                 }
             }
         }.padding(20).frame(width: plan == nil ? 520 : 860)
-            .onChange(of: selected) { _, _ in refreshReview() }
-            .onChange(of: policy) { _, _ in refreshReview() }
-            .onChange(of: store.library) { _, _ in refreshReview() }
+        .onChange(of: selected) { _, _ in refreshReview() }
+        .onChange(of: policy) { _, _ in refreshReview() }
+        .onChange(of: store.library) { _, _ in refreshReview() }
+        .onDisappear { loadTask?.cancel() }
     }
 
     private func isConflict(_ row: TextExpanderImportRow) -> Bool {
@@ -122,17 +124,20 @@ struct TextExpanderImportView: View {
         panel.title = "Choose TextExpander Exports"; panel.prompt = "Review"
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "textexpander") ?? .data, UTType(filenameExtension: "textexpanderlegacy") ?? .data]
-        Task {
-            guard await NativeFilePanel.present(panel) == .OK else { return }
+        loadTask?.cancel()
+        loadTask = Task {
+            guard await NativeFilePanel.present(panel) == .OK, !Task.isCancelled else { return }
             let urls = panel.urls
             loading = true; error = nil; review = nil; reviewError = nil
             do {
-                let imported = try await Task.detached(priority: .userInitiated) { try TextExpanderImporter.read(urls) }.value
+                let reader = Task.detached(priority: .userInitiated) { try TextExpanderImporter.read(urls) }
+                let imported = try await withTaskCancellationHandler { try await reader.value } onCancel: { reader.cancel() }
+                guard !Task.isCancelled else { return }
                 plan = imported
                 selected = Set(imported.rows.filter { $0.problem == nil && $0.converted != nil }.map(\.id))
                 focused = imported.rows.first?.id
                 refreshReview()
-            } catch let failure { error = failure.localizedDescription }
+            } catch let failure { if !Task.isCancelled { error = failure.localizedDescription } }
             loading = false
         }
     }

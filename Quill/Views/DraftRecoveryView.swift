@@ -31,15 +31,10 @@ struct DraftRecoveryView: View {
                             if savedChanged { Label("The saved template changed after this edit began. Compare before saving the recovered draft.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                             if let current = store.library.snapshots[selected.id] {
                                 Text("Changes from Saved").font(.headline)
-                                ForEach(TemplateDiff.lines(from: TemplateDiff.metadata(current, groups: store.library.groups), to: TemplateDiff.metadata(selected.snapshot, groups: store.library.groups))) { line in
-                                    if line.kind != .unchanged { Text((line.kind == .added ? "+ " : "− ") + line.text).font(.callout).foregroundStyle(line.kind == .added ? Color.green : Color.red) }
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    ForEach(TemplateDiff.lines(from: current.body, to: selected.snapshot.body)) { line in
-                                        Text((line.kind == .added ? "+ " : line.kind == .removed ? "− " : "  ") + line.text).font(.system(.callout, design: .monospaced)).foregroundStyle(line.kind == .added ? Color.green : line.kind == .removed ? Color.red : .secondary).textSelection(.enabled)
-                                            .accessibilityLabel((line.kind == .added ? "Added: " : line.kind == .removed ? "Removed: " : "") + line.text)
-                                    }
-                                }
+                                TemplateDiffLinesView(old: TemplateDiff.metadata(current, groups: store.library.groups),
+                                                      new: TemplateDiff.metadata(selected.snapshot, groups: store.library.groups),
+                                                      changesOnly: true, monospaced: false)
+                                TemplateDiffLinesView(old: current.body, new: selected.snapshot.body)
                             } else { Text(selected.snapshot.body).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
                         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                     }

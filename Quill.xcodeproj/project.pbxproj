@@ -14,7 +14,6 @@
 		0EDD57F9850F2CAB98640FB0 /* TextExpanderImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C213251585B10EC6D44B92 /* TextExpanderImportView.swift */; };
 		0F56DA2CB0ECBA5396D40820 /* SoftwareUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7EB99F86158B4CDA8393731 /* SoftwareUpdateController.swift */; };
 		112DC977556ED8A0F89EF3B9 /* ExpansionTypingBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91C3B56166117EE6A1C0BDA0 /* ExpansionTypingBuffer.swift */; };
-		1209F458C81ADF5C3D5BE27F /* TemplateInsertion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7702122506887042EC194BC /* TemplateInsertion.swift */; };
 		13CDEBEEC78AFAA0343D87E0 /* SnippetEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F594EEA516914333FD54B0 /* SnippetEditor.swift */; };
 		141859E7E8DE613A418A98BE /* TemplateCompletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B81D9E9BCAF1D3BE810904B /* TemplateCompletionTests.swift */; };
 		1D208EAACF4749982D37A7C4 /* DraftRecoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6415553270C70CABCA99ED6B /* DraftRecoveryView.swift */; };
@@ -166,7 +165,6 @@
 		B3956130EF97824DDCD761FC /* LibraryRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryRepository.swift; sourceTree = "<group>"; };
 		B4DF48D9D6D181047408720B /* CustomMacroTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomMacroTests.swift; sourceTree = "<group>"; };
 		B6F46E01AD6880E204FBD131 /* TextExpanderMacroConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextExpanderMacroConverter.swift; sourceTree = "<group>"; };
-		B7702122506887042EC194BC /* TemplateInsertion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateInsertion.swift; sourceTree = "<group>"; };
 		B81ACD440120C447EC290FF2 /* TemplateRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateRenderer.swift; sourceTree = "<group>"; };
 		B87C0F04EEFBACB1685E0AE5 /* BackupReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupReviewView.swift; sourceTree = "<group>"; };
 		BBBB8425B76428A097BB6A89 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
@@ -271,7 +269,6 @@
 				26AC6C395DA8FAE97237EBD1 /* NativeFilePanel.swift */,
 				607C797F673971650CA43D79 /* NativeTextMeasurement.swift */,
 				AEC93ACE0AA68BE147EE75B2 /* QuillFileTypes.swift */,
-				B7702122506887042EC194BC /* TemplateInsertion.swift */,
 				449A4B6CDD3B84E33E4B9874 /* WorkspaceActivation.swift */,
 			);
 			path = Support;
@@ -530,7 +527,6 @@
 				B06B66026B88D364226B1E45 /* TemplateField.swift in Sources */,
 				8BCBDDD1EB2DD6E371B23914 /* TemplateFieldsView.swift in Sources */,
 				2A596DFF2455BFA426DE80E8 /* TemplateHistoryView.swift in Sources */,
-				1209F458C81ADF5C3D5BE27F /* TemplateInsertion.swift in Sources */,
 				AAF9A04EDAC426DB1AB12659 /* TemplateInsertionMenu.swift in Sources */,
 				2AF5ADD36B09E5810EA64CB4 /* TemplateRenderer.swift in Sources */,
 				5387142BAE1DC1C8B1EC9DF2 /* TemplateSourceSection.swift in Sources */,
