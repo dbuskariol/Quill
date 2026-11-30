@@ -81,11 +81,7 @@ final class LibraryStore {
         guard isLoaded, !isBusy else { return false }
         var updated = library
         var item = item
-        if !updated.groups.contains(where: { $0.id == item.groupID }) {
-            let group = updated.groups.first { $0.name == "Recovered" } ?? SnippetGroup(name: "Recovered")
-            if !updated.groups.contains(group) { updated.groups.append(group) }
-            item.groupID = group.id
-        }
+        ensureGroup(for: &item, in: &updated)
         if let index = updated.snippets.firstIndex(where: { $0.id == item.id }) { updated.snippets[index] = item }
         else { updated.snippets.append(item) }
         let success = await commit(updated)
@@ -329,17 +325,19 @@ final class LibraryStore {
             }
         case .snippet(var item):
             var updated = library
-            if !updated.groups.contains(where: { $0.id == item.groupID }) {
-                let recovered = updated.groups.first { $0.name == "Recovered" } ?? SnippetGroup(name: "Recovered")
-                if !updated.groups.contains(recovered) { updated.groups.append(recovered) }
-                item.groupID = recovered.id
-            }
+            ensureGroup(for: &item, in: &updated)
             updated.snippets.removeAll { $0.id == item.id }; updated.snippets.append(item)
             if await commit(updated, reason: "Restored version") {
                 destination = .snippets; filter = "all"; search = ""; selectedID = item.id; return true
             }
         }
         return false
+    }
+    private func ensureGroup(for item: inout Snippet, in updated: inout Library) {
+        guard !updated.groups.contains(where: { $0.id == item.groupID }) else { return }
+        let recovered = updated.groups.first { $0.name == "Recovered" } ?? SnippetGroup(name: "Recovered")
+        if !updated.groups.contains(recovered) { updated.groups.append(recovered) }
+        item.groupID = recovered.id
     }
     private func scheduleCheckpoint() {
         guard isLoaded else { return }

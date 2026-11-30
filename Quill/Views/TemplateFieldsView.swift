@@ -35,17 +35,17 @@ struct TemplateFieldsView: View {
             }.focusable().focused($focusedField, equals: field.name)
         case .date:
             DatePicker(field.name, selection: Binding(get: {
-                dateFormatter.date(from: binding.wrappedValue) ?? .now
-            }, set: { binding.wrappedValue = dateFormatter.string(from: $0) }), displayedComponents: .date).focused($focusedField, equals: field.name)
+                Self.dateFormatter.date(from: binding.wrappedValue) ?? .now
+            }, set: { binding.wrappedValue = Self.dateFormatter.string(from: $0) }), displayedComponents: .date).focused($focusedField, equals: field.name)
             if binding.wrappedValue.isEmpty {
-                Button("Use Today for \(field.name)") { binding.wrappedValue = dateFormatter.string(from: .now) }
+                Button("Use Today for \(field.name)") { binding.wrappedValue = Self.dateFormatter.string(from: .now) }
             }
         }
     }
-    private var dateFormatter: DateFormatter {
+    private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
         return formatter
-    }
+    }()
 }
 
 /// Request SwiftUI focus only after the hosting window can accept keyboard input.
@@ -58,12 +58,17 @@ struct InputFocusOnPresentation: NSViewRepresentable {
         view.focus = enabled ? focus : nil
         view.requestFocus()
     }
+    static func dismantleNSView(_ view: PresentationView, coordinator: ()) {
+        view.cancel()
+    }
     final class PresentationView: NSView {
         var focus: (() -> Void)?
         private var delivered = false
+        private var focusTask: Task<Void, Never>?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             NotificationCenter.default.removeObserver(self)
+            focusTask?.cancel()
             delivered = false
             if let window {
                 NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: window)
@@ -71,11 +76,18 @@ struct InputFocusOnPresentation: NSViewRepresentable {
             requestFocus()
         }
         @objc private func windowBecameKey(_ notification: Notification) { requestFocus() }
+        func cancel() {
+            focusTask?.cancel()
+            focusTask = nil
+            focus = nil
+        }
         func requestFocus() {
             guard !delivered, focus != nil, window?.isKeyWindow == true else { return }
+            focusTask?.cancel()
             // Let AppKit finish installing the field editor and SwiftUI finish layout.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.delivered, self.window?.isKeyWindow == true, let focus = self.focus else { return }
+            focusTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, !Task.isCancelled, !self.delivered, self.window?.isKeyWindow == true, let focus = self.focus else { return }
                 self.delivered = true
                 focus()
             }

@@ -107,4 +107,17 @@ struct RecoveryTests {
         #expect(UpdateConfiguration.validated(feed: "https://updates.example.org/quill.xml", publicKey: "invalid") == nil)
         #expect(UpdateConfiguration.validated(feed: "https://updates.example.org/quill.xml", publicKey: key) != nil)
     }
+
+    @Test @MainActor func savingSnippetWithMissingGroupCreatesRecoveredGroup() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(repository: LibraryRepository(url: directory.appending(path: "library.sqlite")))
+        await store.load()
+        let orphan = Snippet(groupID: UUID(), title: "Orphaned", abbreviation: ";orph", body: "Recovered body")
+        #expect(await store.save(orphan))
+        let recoveredGroup = try #require(store.library.groups.first { $0.name == "Recovered" })
+        let saved = try #require(store.library.snippets.first { $0.id == orphan.id })
+        #expect(saved.groupID == recoveredGroup.id)
+        try store.library.validate()
+    }
 }

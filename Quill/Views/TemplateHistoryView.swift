@@ -47,9 +47,10 @@ struct TemplateHistoryView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 12) {
                                 if showChanges, let current {
-                                    diff(TemplateDiff.metadata(current, groups: store.library.groups), TemplateDiff.metadata(selected.snapshot, groups: store.library.groups))
+                                    TemplateDiffLinesView(old: TemplateDiff.metadata(current, groups: store.library.groups),
+                                                          new: TemplateDiff.metadata(selected.snapshot, groups: store.library.groups))
                                     Divider()
-                                    diff(current.body, selected.snapshot.body)
+                                    TemplateDiffLinesView(old: current.body, new: selected.snapshot.body)
                                 } else {
                                     Text(TemplateDiff.metadata(selected.snapshot, groups: store.library.groups)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                     Divider()
@@ -58,8 +59,7 @@ struct TemplateHistoryView: View {
                             }
                         }
                         if selected.isDeleted { Text("Deleted content is recoverable here. Restoring creates a new saved version.").font(.callout).foregroundStyle(.secondary) }
-                    } else if loading { ProgressView("Loading history…") }
-                    else { ContentUnavailableView(itemID == nil ? "No Deleted Templates" : "No Versions Yet", systemImage: "clock.arrow.circlepath") }
+                    } else { ContentUnavailableView("Select a Version", systemImage: "clock.arrow.circlepath") }
                 }.padding(20).frame(minWidth: 430, maxWidth: .infinity)
             }.frame(height: 360)
             }
@@ -98,11 +98,16 @@ struct TemplateHistoryView: View {
         } catch { self.error = error.localizedDescription }
         loading = false
     }
-    private func diff(_ old: String, _ new: String) -> some View {
+}
+
+struct TemplateDiffLinesView: View {
+    let old: String; let new: String; var changesOnly = false; var monospaced = true
+    var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(TemplateDiff.lines(from: old, to: new)) { line in
+            ForEach(TemplateDiff.lines(from: old, to: new).filter { !changesOnly || $0.kind != .unchanged }) { line in
                 Text((line.kind == .added ? "+ " : line.kind == .removed ? "− " : "  ") + line.text)
-                    .font(.system(.callout, design: .monospaced)).foregroundStyle(line.kind == .added ? Color.green : line.kind == .removed ? Color.red : Color.secondary)
+                    .font(monospaced ? .system(.callout, design: .monospaced) : .callout)
+                    .foregroundStyle(line.kind == .added ? Color.green : line.kind == .removed ? Color.red : Color.secondary)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel((line.kind == .added ? "Added: " : line.kind == .removed ? "Removed: " : "") + line.text)
             }

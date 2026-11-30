@@ -61,7 +61,7 @@ actor LibraryRepository {
     }
     private func write(_ library: Library, database db: LibraryDatabase, reason: String, importedHistory: [[LibraryDatabase.Value]] = [], importedDrafts: [[LibraryDatabase.Value]] = []) throws {
         let data = try Self.encode(library)
-        try databaseTransaction(db) {
+        try transaction(db) { db in
             let current = try currentData(db)
             if let observedData, current != observedData { throw LibraryError.invalid("The library changed outside this window. Reopen it before saving; your draft is preserved.") }
             for row in importedHistory {
@@ -92,9 +92,9 @@ actor LibraryRepository {
         }
         observedData = data
     }
-    private func databaseTransaction<T>(_ db: LibraryDatabase, _ operation: () throws -> T) throws -> T {
+    private func transaction<T>(_ db: LibraryDatabase, _ operation: (LibraryDatabase) throws -> T) throws -> T {
         try db.execute("BEGIN IMMEDIATE")
-        do { let result = try operation(); try db.execute("COMMIT"); return result }
+        do { let result = try operation(db); try db.execute("COMMIT"); return result }
         catch { try? db.execute("ROLLBACK"); throw error }
     }
     private func currentData(_ db: LibraryDatabase) throws -> Data? { try db.query("SELECT payload FROM library_state WHERE id=1").first?.first?.data }
@@ -139,38 +139,34 @@ actor LibraryRepository {
     }
     func setHistoryLimit(_ limit: Int) throws {
         guard [30, 100, 500].contains(limit) else { throw LibraryError.invalid("Unsupported history limit.") }
-        let db = try LibraryDatabase(url: url)
-        try db.execute("BEGIN IMMEDIATE")
-        defer { try? db.execute("ROLLBACK") }
-        try db.execute("UPDATE preferences SET value=? WHERE key='history_limit'", [.integer(Int64(limit))])
-        for row in try db.query("SELECT DISTINCT item_id FROM item_revisions") {
-            if let id = row.first?.string.flatMap(UUID.init(uuidString:)) { try prune(id, db: db) }
+        try transaction(try LibraryDatabase(url: url)) { db in
+            try db.execute("UPDATE preferences SET value=? WHERE key='history_limit'", [.integer(Int64(limit))])
+            for row in try db.query("SELECT DISTINCT item_id FROM item_revisions") {
+                if let id = row.first?.string.flatMap(UUID.init(uuidString:)) { try prune(id, db: db) }
+            }
         }
-        try db.execute("COMMIT")
     }
     private func prune(_ id: UUID, db: LibraryDatabase) throws {
         let limit = try historyLimit(db: db)
         try db.execute("DELETE FROM item_revisions WHERE item_id=? AND protected=0 AND id NOT IN (SELECT id FROM item_revisions WHERE item_id=? ORDER BY created DESC,rowid DESC LIMIT ?)", [.text(id.uuidString), .text(id.uuidString), .integer(Int64(limit))])
     }
     func checkpoint(_ snapshots: [TemplateSnapshot], preserving recoveredIDs: Set<UUID> = [], bases: [UUID: UUID]? = nil) throws {
-        let db = try LibraryDatabase(url: url)
-        try db.execute("BEGIN IMMEDIATE")
-        defer { try? db.execute("ROLLBACK") }
-        let keep = Set(snapshots.map(\.id)).union(recoveredIDs)
-        for row in try db.query("SELECT item_id FROM drafts") {
-            if let id = row.first?.string.flatMap(UUID.init(uuidString:)), !keep.contains(id) { try db.execute("DELETE FROM drafts WHERE item_id=?", [.text(id.uuidString)]) }
+        try transaction(try LibraryDatabase(url: url)) { db in
+            let keep = Set(snapshots.map(\.id)).union(recoveredIDs)
+            for row in try db.query("SELECT item_id FROM drafts") {
+                if let id = row.first?.string.flatMap(UUID.init(uuidString:)), !keep.contains(id) { try db.execute("DELETE FROM drafts WHERE item_id=?", [.text(id.uuidString)]) }
+            }
+            for snapshot in snapshots {
+                // Preserve the original base across successive checkpoints for conflict review.
+                let existing = try db.query("SELECT payload FROM drafts WHERE item_id=?", [.text(snapshot.id.uuidString)]).first?.first?.data
+                let previous = try existing.map { try JSONDecoder().decode(DraftCheckpoint.self, from: $0) }
+                let base: UUID?
+                if let previous { base = previous.baseRevisionID } else if let bases { base = bases[snapshot.id] } else { base = try latestRevisionID(snapshot.id, db: db) }
+                let draft = DraftCheckpoint(snapshot: snapshot, baseRevisionID: base, date: .now)
+                let data = try JSONEncoder().encode(draft)
+                try db.execute("INSERT INTO drafts VALUES (?,?) ON CONFLICT(item_id) DO UPDATE SET payload=excluded.payload", [.text(snapshot.id.uuidString), .blob(data)])
+            }
         }
-        for snapshot in snapshots {
-            // Preserve the original base across successive checkpoints for conflict review.
-            let existing = try db.query("SELECT payload FROM drafts WHERE item_id=?", [.text(snapshot.id.uuidString)]).first?.first?.data
-            let previous = try existing.map { try JSONDecoder().decode(DraftCheckpoint.self, from: $0) }
-            let base: UUID?
-            if let previous { base = previous.baseRevisionID } else if let bases { base = bases[snapshot.id] } else { base = try latestRevisionID(snapshot.id, db: db) }
-            let draft = DraftCheckpoint(snapshot: snapshot, baseRevisionID: base, date: .now)
-            let data = try JSONEncoder().encode(draft)
-            try db.execute("INSERT INTO drafts VALUES (?,?) ON CONFLICT(item_id) DO UPDATE SET payload=excluded.payload", [.text(snapshot.id.uuidString), .blob(data)])
-        }
-        try db.execute("COMMIT")
     }
     func recoveredDrafts() throws -> [DraftCheckpoint] {
         try LibraryDatabase(url: url).query("SELECT payload FROM drafts").map { row in

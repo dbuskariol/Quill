@@ -6,7 +6,6 @@ enum TemplateSnapshot: Codable, Equatable, Sendable, Identifiable {
     var title: String { switch self { case .snippet(let s): s.title; case .macro(let m): m.name } }
     var body: String { switch self { case .snippet(let s): s.body; case .macro(let m): m.body } }
     var format: ContentFormat { switch self { case .snippet(let s): s.format; case .macro(let m): m.format } }
-    var kind: String { switch self { case .snippet: "snippet"; case .macro: "macro" } }
 }
 struct ItemRevision: Identifiable, Equatable, Sendable {
     let id: UUID

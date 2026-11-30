@@ -75,7 +75,10 @@ struct TemplateEditor: NSViewRepresentable {
         return CGSize(width: width, height: min(280, max(120, height)))
     }
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        (scroll.documentView as? NSTextView)?.delegate = nil
+        if let view = scroll.documentView as? CompletingTextView {
+            view.cancelCompletion()
+            view.delegate = nil
+        }
     }
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: TemplateEditor
@@ -94,7 +97,7 @@ final class CompletingTextView: NSTextView {
     var excludingSnippet: UUID?
     var excludingMacro: UUID?
     var isInsertingCompletion = false
-    private var completionGeneration = 0
+    private var completionTask: Task<Void, Never>?
     override var rangeForUserCompletion: NSRange {
         TemplateCompletion.context(in: string, selection: selectedRange())?.range ?? NSRange(location: NSNotFound, length: 0)
     }
@@ -114,13 +117,17 @@ final class CompletingTextView: NSTextView {
             }
         }
     }
+    func cancelCompletion() {
+        completionTask?.cancel()
+        completionTask = nil
+    }
     func scheduleCompletion() {
-        completionGeneration += 1
-        let generation = completionGeneration
+        completionTask?.cancel()
         let expectedText = string
         let expectedSelection = selectedRange()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, generation == self.completionGeneration, self.string == expectedText,
+        completionTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled, self.string == expectedText,
                   self.selectedRange() == expectedSelection, self.window?.firstResponder === self,
                   !self.hasMarkedText(), TemplateCompletion.context(in: self.string, selection: expectedSelection) != nil else { return }
             self.complete(nil)

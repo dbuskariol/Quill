@@ -4,7 +4,7 @@ struct SidebarView: View {
     @Bindable var store: LibraryStore
     @State private var manageGroups = false
     var body: some View {
-        List(selection: Binding<String?>(get: { (store.destination == .settings) ? nil : ((store.destination == .macros) ? "macros" : store.filter) }, set: { value in
+        List(selection: Binding<String?>(get: { store.destination == .settings ? nil : (store.destination == .macros ? "macros" : store.filter) }, set: { value in
             if let value {
                 if value == "macros" { store.destination = .macros }
                 else { store.destination = .snippets; store.filter = value }
@@ -43,11 +43,11 @@ struct SidebarView: View {
                     Label("Settings", systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).frame(height: 32)
-                        .foregroundStyle((store.destination == .settings) ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
-                        .background((store.destination == .settings) ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(store.destination == .settings ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
+                        .background(store.destination == .settings ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityAddTraits((store.destination == .settings) ? .isSelected : [])
+                    .accessibilityAddTraits(store.destination == .settings ? .isSelected : [])
                     .padding(.horizontal, 9).padding(.vertical, 9)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }

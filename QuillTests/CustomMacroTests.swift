@@ -1,18 +1,19 @@
+import AppKit
 import Foundation
 import Testing
-import SwiftUI
 @testable import Quill
 
 struct CustomMacroTests {
     @Test @MainActor func insertMacrosAtUnicodeSelectionAndRenameReferencesAtomically() async throws {
-        var text = "Hi 🌏 friend"
-        let start = text.index(text.startIndex, offsetBy: 3)
-        let end = text.index(after: start)
-        var selection: TextSelection? = TextSelection(range: start..<end)
-        insertTemplateText("{{ticket.id}}", into: &text, selection: &selection)
-        #expect(text == "Hi {{ticket.id}} friend")
-        insertTemplateText("!", into: &text, selection: &selection)
-        #expect(text == "Hi {{ticket.id}}! friend")
+        let textView = NSTextView()
+        textView.string = "Hi 🌏 friend"
+        textView.setSelectedRange(NSRange(location: 3, length: 2))
+        let controller = TemplateEditorController()
+        controller.textView = textView
+        controller.insert("{{ticket.id}}")
+        #expect(textView.string == "Hi {{ticket.id}} friend")
+        controller.insert("!")
+        #expect(textView.string == "Hi {{ticket.id}}! friend")
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = LibraryStore(repository: LibraryRepository(url: directory.appending(path: "library.sqlite")))

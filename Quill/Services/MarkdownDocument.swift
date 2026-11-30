@@ -13,6 +13,10 @@ struct MarkdownDocument: Sendable {
         let strike: Bool
         let link: URL?
     }
+    private static let literalRegex = try! NSRegularExpression(pattern: #"\{\{[^{}]*\}\}|(?<!\\)<[^>\n]+>"#)
+    private static let escapedURLRegex = try! NSRegularExpression(pattern: #"https?://[^\s<>`]+"#)
+    private static let punctuationRegex = try! NSRegularExpression(pattern: ##"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]\^_`{|}~])"##)
+
     private let source: String
     let runs: [Run]
     let warnings: [String]
@@ -24,8 +28,7 @@ struct MarkdownDocument: Sendable {
         var sourceOffsets = Array(0...source.utf16.count)
         var literals: [String: (text: String, code: String)] = [:]
         let prefix = "QuillLiteral" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        let regex = try NSRegularExpression(pattern: #"\{\{[^{}]*\}\}|(?<!\\)<[^>\n]+>"#)
-        for (index, match) in regex.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)).enumerated().reversed() {
+        for (index, match) in Self.literalRegex.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)).enumerated().reversed() {
             guard let range = Range(match.range, in: masked) else { continue }
             let marker = prefix + "n\(index)z"
             let value = String(masked[range])
@@ -36,14 +39,12 @@ struct MarkdownDocument: Sendable {
         }
         // Foundation's URL detector retains backslash escapes inside bare URLs.
         // Mask those literals before parsing, but preserve source bytes inside code.
-        let escapedURL = try NSRegularExpression(pattern: #"https?://[^\s<>`]+"#)
-        let punctuation = try NSRegularExpression(pattern: ##"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]\^_`{|}~])"##)
-        for (index, match) in escapedURL.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)).enumerated().reversed() {
+        for (index, match) in Self.escapedURLRegex.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)).enumerated().reversed() {
             guard let range = Range(match.range, in: masked) else { continue }
             let original = String(masked[range])
             guard original.contains("\\") else { continue }
             let marker = prefix + "url\(index)z"
-            let decoded = punctuation.stringByReplacingMatches(in: original, range: NSRange(original.startIndex..., in: original), withTemplate: "$1")
+            let decoded = Self.punctuationRegex.stringByReplacingMatches(in: original, range: NSRange(original.startIndex..., in: original), withTemplate: "$1")
             literals[marker] = (decoded, original)
             Self.replaceLiteral(range, in: &masked, with: marker, sourceOffsets: &sourceOffsets)
         }

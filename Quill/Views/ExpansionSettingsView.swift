@@ -70,9 +70,6 @@ struct ExpansionSettingsView: View {
             Text("Excluded applications never expand. Password fields and secure input are always protected, including in All Applications mode.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            expansion.refreshPermissions()
-        }
     }
 }
 
@@ -135,8 +132,8 @@ struct ExpansionApplicationList: View {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = true
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        let complete: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK else { return }
+        Task {
+            guard await NativeFilePanel.present(panel) == .OK else { return }
             var chosen: [ExpansionApplication] = []
             for url in panel.urls {
                 guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, !id.isEmpty else {
@@ -149,8 +146,6 @@ struct ExpansionApplicationList: View {
             add(chosen)
             selection = Set(chosen.map(\.id))
         }
-        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: complete) }
-        else { panel.begin(completionHandler: complete) }
     }
 }
 
@@ -164,9 +159,9 @@ struct ExpansionApplicationRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let url {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 24, height: 24)
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
             } else {
-                Image(systemName: "app.dashed").frame(width: 24, height: 24).foregroundStyle(.secondary)
+                Image(systemName: "app.dashed").frame(width: 24, height: 24).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             Text(application.name)
             Spacer()

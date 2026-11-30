@@ -65,8 +65,7 @@ private enum QuillLaunchConfiguration {
         return environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil
     }
     static let libraryURL: URL = {
-        let environment = ProcessInfo.processInfo.environment
-        if environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil {
+        if isTesting {
             return FileManager.default.temporaryDirectory.appending(path: "Quill-TestHost-\(UUID())/library.sqlite")
         }
         return UserDefaults.standard.string(forKey: "libraryPath").map { URL(fileURLWithPath: $0) } ?? LibraryRepository.defaultURL

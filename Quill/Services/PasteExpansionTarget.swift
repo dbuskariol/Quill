@@ -18,15 +18,15 @@ import Carbon
     static func capture(pid: pid_t) -> Self? {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let element = AccessibilityTextTarget.focusedElement(pid: pid),
-              let role = attribute(element, kAXRoleAttribute) as? String,
-              isEditableRole(role, editable: attribute(element, "AXEditable") as? Bool),
-              attribute(element, kAXEnabledAttribute) as? Bool != false,
-              attribute(element, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
-              attribute(element, "AXProtectedContent") as? Bool != true,
-              let windowValue = attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+              let role = AccessibilityTextTarget.attribute(element, kAXRoleAttribute) as? String,
+              isEditableRole(role, editable: AccessibilityTextTarget.attribute(element, "AXEditable") as? Bool),
+              AccessibilityTextTarget.attribute(element, kAXEnabledAttribute) as? Bool != false,
+              AccessibilityTextTarget.attribute(element, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
+              AccessibilityTextTarget.attribute(element, "AXProtectedContent") as? Bool != true,
+              let windowValue = AccessibilityTextTarget.attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
               CFGetTypeID(windowValue) == AXUIElementGetTypeID() else { return nil }
         AXUIElementSetMessagingTimeout(element, 0.15)
-        let rawText = attribute(element, kAXValueAttribute) as? String
+        let rawText = AccessibilityTextTarget.attribute(element, kAXValueAttribute) as? String
         let text = rawText.flatMap { $0.utf16.count <= 1_000_000 ? $0 : nil }
         let selection = selectedRange(element)
         guard selection?.length ?? 0 == 0 else { return nil }
@@ -91,24 +91,19 @@ import Carbon
         var confirmed = false
         for _ in 0..<40 {
             if Task.isCancelled {
-                // A paste already sent cannot be recalled. Do not restore the clipboard
-                // early just because Pause cancelled the surrounding detection task.
-                await Task.detached { try? await Task.sleep(for: .milliseconds(600)) }.value
+                await drainPasteWindow()
                 break
             }
             try? await Task.sleep(for: .milliseconds(15))
-            guard !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  let focused = AccessibilityTextTarget.focusedElement(pid: pid), CFEqual(focused, element) else {
-                await Task.detached { try? await Task.sleep(for: .milliseconds(600)) }.value
+            guard isTargetFocused() else {
+                await drainPasteWindow()
                 break
             }
-            if let expected, Self.attribute(element, kAXValueAttribute) as? String == expected { confirmed = true; break }
+            if let expected, AccessibilityTextTarget.attribute(element, kAXValueAttribute) as? String == expected { confirmed = true; break }
         }
         var cursorPlaced = result.cursorUTF16Offset == nil
-        if confirmed, let cursor = result.cursorUTF16Offset,
-           !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-           let focused = AccessibilityTextTarget.focusedElement(pid: pid), CFEqual(focused, element),
-           Self.attribute(element, kAXValueAttribute) as? String == expected {
+        if confirmed, let cursor = result.cursorUTF16Offset, isTargetFocused(),
+           AccessibilityTextTarget.attribute(element, kAXValueAttribute) as? String == expected {
             var position = CFRange(location: match.range.location + cursor, length: 0)
             if let value = AXValueCreate(.cfRange, &position) {
                 cursorPlaced = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
@@ -127,6 +122,14 @@ import Carbon
         }
         return .init(confirmed: confirmed, cursorPlaced: cursorPlaced)
     }
+    private func isTargetFocused() -> Bool {
+        !IsSecureEventInputEnabled() && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            && AccessibilityTextTarget.focusedElement(pid: pid).map { CFEqual($0, element) } == true
+    }
+    /// A paste already sent cannot be recalled; drain the paste window before ownership-aware clipboard restoration.
+    private func drainPasteWindow() async {
+        await Task.detached { try? await Task.sleep(for: .milliseconds(600)) }.value
+    }
     static func cursorSteps(text: String, offset: Int, delimiter: String) -> Int? {
         guard offset >= 0, offset <= text.utf16.count else { return nil }
         let index = String.Index(utf16Offset: offset, in: text)
@@ -134,7 +137,7 @@ import Carbon
         return text[index...].count + delimiter.count
     }
     private static func selectedRange(_ element: AXUIElement) -> CFRange? {
-        guard let value = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        guard let value = AccessibilityTextTarget.attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         return AXValueGetValue(value as! AXValue, .cfRange, &range) && range.location >= 0 && range.length >= 0 ? range : nil
     }
@@ -144,11 +147,6 @@ import Carbon
         case let (lhs?, rhs?): lhs.location == rhs.location && lhs.length == rhs.length
         default: false
         }
-    }
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
     }
 }
 
