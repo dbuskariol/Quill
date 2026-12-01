@@ -5,3 +5,4 @@ outputs/
 xcuserdata/
 .build/
 DerivedData/
+dist/

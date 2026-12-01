@@ -2,7 +2,7 @@
 
 Quill is a native snippet library and template editor for macOS 26. It brings reusable replies, custom macros, Zendesk message placeholders, TextExpander import, Markdown preview, and local revision history into one focused Mac workspace.
 
-[![CI](https://github.com/dbuskariol/Quill/actions/workflows/verify.yml/badge.svg)](https://github.com/dbuskariol/Quill/actions/workflows/verify.yml)
+[![CI](https://github.com/dbuskariol/Quill/actions/workflows/ci.yml/badge.svg)](https://github.com/dbuskariol/Quill/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dbuskariol/Quill)](https://github.com/dbuskariol/Quill/releases/latest)
 ![macOS 26](https://img.shields.io/badge/macOS-26%2B-111111?logo=apple&logoColor=white)
 
@@ -123,21 +123,24 @@ The active library has one current storage schema, with no legacy migration or r
 
 ## Build and verify
 
-Requires macOS 26 or later, Xcode 26 or later with the macOS 26 SDK, and Swift 6. Open `Quill.xcodeproj`, choose the shared **Quill** scheme, and run on **My Mac**, or use:
+Requires macOS 26 or later, Xcode 26 or later with the macOS 26 SDK, and Swift 6. Open `Quill.xcodeproj`, choose the shared **Quill** scheme, and run on **My Mac**, or use the standardized `Makefile` targets:
+
+```sh
+make build   # Debug build for host arch
+make test    # Unit tests (no signing required)
+make run     # Build and open the Debug .app from DerivedData
+make verify  # Tests + git diff --check + unsigned universal Release build
+```
+
+To build and install a Developer ID–signed Debug app to `/Applications/Quill.app` (keeping macOS Accessibility and Input Monitoring TCC grants stable across rebuilds), quit Quill normally so draft recovery can flush and run:
 
 ```sh
 ./script/build_and_run.sh
 ```
 
-The committed Xcode project runs without a generator; `project.yml` is its XcodeGen source specification. Build artifacts live in external DerivedData. Interactive builds use the same Developer ID, bundle identifier and designated requirement as releases, installed at `/Applications/Quill.app`. Quit normally before using Run so draft recovery can flush. The CI test host is separately ad-hoc signed and must not be used to grant or verify permissions.
+The committed Xcode project runs without a generator; `project.yml` is its XcodeGen source specification (regenerated automatically when `xcodegen` is installed). Build artifacts live in external DerivedData. The CI test host is unsigned and must not be used to grant or verify permissions.
 
-Run the CI-equivalent gate with:
-
-```sh
-./script/verify-ci.sh
-```
-
-The gate validates scripts, metadata, whitespace, a nonzero Swift Testing result, and an unsigned universal Release build. GitHub Actions runs it on macOS 26 Apple silicon and Intel. The latest local verification passed 107 tests across 18 suites and the universal Release build. See [verification evidence](Documentation/VERIFICATION.md) and the [native UI audit](Documentation/UI_UX_AUDIT.md) for observations and remaining acceptance.
+GitHub Actions runs CI and tag-driven signed releases through [`dbuskariol/macos-release-kit`](https://github.com/dbuskariol/macos-release-kit). See [verification evidence](Documentation/VERIFICATION.md) and the [native UI audit](Documentation/UI_UX_AUDIT.md) for observations and remaining acceptance.
 
 Repository maintainers use `./script/setup-repository.sh` to configure the required local author/committer identity and hooks. `./script/gh-quill.sh` pins GitHub operations to `dbuskariol` without changing the globally active account.
 
