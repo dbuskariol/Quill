@@ -78,8 +78,10 @@ enum AbbreviationMatcher {
             }
             matches.append(.init(snippetID: snippet.id, range: NSRange(location: range.location, length: count + delimiter.utf16.count), delimiter: delimiter))
         }
-        // Any policy collision is rejected rather than choosing an arbitrary snippet.
-        guard matches.count == 1, let match = matches.first else { return nil }
+        // Prefer the longest exact match; reject only genuine ties at the same length.
+        guard let maxLength = matches.map(\.range.length).max() else { return nil }
+        let longest = matches.filter { $0.range.length == maxLength }
+        guard longest.count == 1, let match = longest.first else { return nil }
         // A short abbreviation must not consume the prefix of a longer abbreviation.
         if delimiter.isEmpty, let snippet = library.snippets.first(where: { $0.id == match.snippetID }),
            library.snippets.contains(where: { other in
