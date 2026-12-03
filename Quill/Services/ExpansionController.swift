@@ -3,13 +3,23 @@ import ApplicationServices
 import Carbon
 import Combine
 import Observation
+import OSLog
 
 @MainActor @Observable final class ExpansionController {
+    enum TapRecoveryOutcome: Equatable, Sendable {
+        case reenabled
+        case recreated
+        case pausedPermissionRevoked
+        case failed
+    }
+
+    private static let logger = Logger(subsystem: "com.dbuskariol.quill", category: "expansion")
+
     var policy: ExpansionPolicy {
         didSet {
             resetTyping()
             persistPolicy()
-            pending?.cancel()
+            pending?.cancel(); pending = nil
             prompt.cancel(); awaitingFields = false; formTransaction = nil
             if isEnabled && !policy.hasApplicationScope {
                 pause()
@@ -23,79 +33,215 @@ import Observation
             if isEnabled { configureDuration() }
         }
     }
+    var insertionMethod: ExpansionInsertionMethod {
+        didSet {
+            defaults.set(insertionMethod.rawValue, forKey: "expansionInsertionMethod")
+            pending?.cancel(); pending = nil
+            prompt.cancel(); awaitingFields = false; formTransaction = nil
+            resetTyping()
+        }
+    }
+
     private(set) var endsAt: Date?
-    private var expiration: Task<Void, Never>?
     private(set) var isEnabled = false
     private(set) var accessibilityGranted = false
     private(set) var inputGranted = false
     private(set) var status = "Paused. Set up permissions and choose where expansion runs."
+    private(set) var diagnostics = ExpansionDiagnostics()
+
     private let store: LibraryStore
     private let defaults: UserDefaults
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private var expiration: Task<Void, Never>?
+    private var permissionRefreshTask: Task<Void, Never>?
     private let prompt = ExpansionPrompt()
     private var awaitingFields = false
     private var formTransaction: UUID?
     private var pending: Task<Void, Never>?
-    private var typing = ExpansionTypingBuffer()
-    private var typingFocus: AXUIElement?
-    private var typingPID: pid_t?
-    private var lastTypingTime: UInt64 = 0
+    private var engine = ExpansionTypingEngine()
     private var inserting = false
-    private var activationObservation: AnyCancellable?
-    var insertionMethod: ExpansionInsertionMethod {
-        didSet {
-            defaults.set(insertionMethod.rawValue, forKey: "expansionInsertionMethod")
-            pending?.cancel(); prompt.cancel(); awaitingFields = false; formTransaction = nil
-            resetTyping()
-        }
+    private var frontmostPID: pid_t?
+    private var frontmostBundleID: String?
+    private var frontmostAppName: String?
+    private var observers = Set<AnyCancellable>()
+
+    private func resetTyping(atBeginning: Bool = false) {
+        engine.reset(atBeginning: atBeginning)
     }
-    private func resetTyping() { typing.reset(); typingFocus = nil; typingPID = nil }
 
     init(store: LibraryStore, defaults: UserDefaults = .standard) {
-        self.store = store; self.defaults = defaults
-        insertionMethod = defaults.string(forKey: "expansionInsertionMethod").flatMap(ExpansionInsertionMethod.init(rawValue:)) ?? .directText
-        policy = defaults.data(forKey: "expansionPolicy").flatMap { try? JSONDecoder().decode(ExpansionPolicy.self, from: $0) } ?? ExpansionPolicy()
-        duration = defaults.string(forKey: "expansionDuration").flatMap(ExpansionDuration.init(rawValue:)) ?? .untilQuit
-        activationObservation = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
-            .receive(on: RunLoop.main).sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.resetTyping()
-                    if self?.inserting == false { self?.pending?.cancel() }
-                }
-            }
+        self.store = store
+        self.defaults = defaults
+        insertionMethod = defaults.string(forKey: "expansionInsertionMethod")
+            .flatMap(ExpansionInsertionMethod.init(rawValue:)) ?? .directText
+        policy = defaults.data(forKey: "expansionPolicy")
+            .flatMap { try? JSONDecoder().decode(ExpansionPolicy.self, from: $0) } ?? ExpansionPolicy()
+        duration = defaults.string(forKey: "expansionDuration")
+            .flatMap(ExpansionDuration.init(rawValue:)) ?? .untilQuit
+
+        updateFrontmostApplication(NSWorkspace.shared.frontmostApplication)
+        installSystemObservers()
         refreshPermissions()
+
         // Resuming is opt-in: a successful explicit Enable with Across Launches arms this.
         if duration == .always && defaults.bool(forKey: "expansionAcrossLaunches") { enable() }
     }
+
+    private func installSystemObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+
+        workspaceCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let app = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+                        ?? NSWorkspace.shared.frontmostApplication
+                    self.updateFrontmostApplication(app)
+                    _ = self.engine.process(
+                        .appActivated(pid: app?.processIdentifier),
+                        library: self.store.library,
+                        policy: self.policy,
+                        selfBundleID: Bundle.main.bundleIdentifier
+                    )
+                    if !self.inserting {
+                        self.pending?.cancel()
+                        self.pending = nil
+                    }
+                }
+            }
+            .store(in: &observers)
+
+        let wakeNotifications: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        for name in wakeNotifications {
+            workspaceCenter.publisher(for: name)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleSystemWakeOrSessionResume()
+                    }
+                }
+                .store(in: &observers)
+        }
+
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.refreshPermissions()
+                    if self.isEnabled { self.ensureTapHealthy(reason: "app_activated") }
+                }
+            }
+            .store(in: &observers)
+
+        DistributedNotificationCenter.default()
+            .publisher(for: Notification.Name("com.apple.accessibility.api"))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.permissionRefreshTask?.cancel()
+                    self.permissionRefreshTask = Task { @MainActor [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                        guard let self, !Task.isCancelled else { return }
+                        self.refreshPermissions()
+                        if self.isEnabled { self.ensureTapHealthy(reason: "accessibility_changed") }
+                    }
+                }
+            }
+            .store(in: &observers)
+    }
+
+    private func updateFrontmostApplication(_ app: NSRunningApplication?) {
+        frontmostPID = app?.processIdentifier
+        frontmostBundleID = app?.bundleIdentifier
+        frontmostAppName = app?.localizedName
+    }
+
+    private func handleSystemWakeOrSessionResume() {
+        resetTyping(atBeginning: true)
+        pending?.cancel(); pending = nil
+        updateFrontmostApplication(NSWorkspace.shared.frontmostApplication)
+        refreshPermissions()
+        guard isEnabled else { return }
+        diagnostics.wakeRecoveryCount += 1
+        ensureTapHealthy(reason: "wake")
+    }
+
     func refreshPermissions() {
         accessibilityGranted = AXIsProcessTrusted()
         inputGranted = CGPreflightListenEventAccess()
-        if isEnabled && (!accessibilityGranted || !inputGranted) { pause(); status = "Permission was revoked. Expansion is paused." }
+        if isEnabled && (!accessibilityGranted || !inputGranted) {
+            pause()
+            status = "Permission was revoked. Expansion is paused."
+            diagnostics.lastEventCategory = "permission_revoked"
+            Self.logger.notice("Expansion paused: permission revoked")
+        } else if !isEnabled && accessibilityGranted && inputGranted
+                    && duration == .always && defaults.bool(forKey: "expansionAcrossLaunches")
+                    && policy.hasApplicationScope {
+            // User previously armed Across Launches and permissions just became available.
+            enable()
+        }
     }
+
     // These are called only by separate user-initiated setup buttons, never during launch or enablement.
     func requestAccessibility() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         openPermissionSettings("Privacy_Accessibility")
         refreshPermissions()
-        if !accessibilityGranted { status = "Allow Quill in the Accessibility settings, then return here to enable expansion." }
+        if !accessibilityGranted {
+            status = "Allow Quill in the Accessibility settings, then return here to enable expansion."
+        }
     }
+
     func requestInputMonitoring() {
         _ = CGRequestListenEventAccess()
         openPermissionSettings("Privacy_ListenEvent")
         refreshPermissions()
-        if !inputGranted { status = "Allow Quill in Input Monitoring. If Quill is missing, click + and choose Quill in Applications. Quit and reopen Quill if macOS asks." }
+        if !inputGranted {
+            status = "Allow Quill in Input Monitoring. If Quill is missing, click + and choose Quill in Applications. Quit and reopen Quill if macOS asks."
+        }
     }
+
     private func openPermissionSettings(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
         }
     }
+
     func enable() {
         refreshPermissions()
-        guard accessibilityGranted, inputGranted else { status = "Grant both permissions through Setup, then refresh. No monitoring started."; return }
-        guard policy.hasApplicationScope else { status = "Choose an application or select All Applications first."; return }
-        guard tap == nil else { configureDuration(); return }
+        guard accessibilityGranted, inputGranted else {
+            status = "Grant both permissions through Setup, then refresh. No monitoring started."
+            return
+        }
+        guard policy.hasApplicationScope else {
+            status = "Choose an application or select All Applications first."
+            return
+        }
+        if let tap, CGEvent.tapIsEnabled(tap: tap) {
+            configureDuration()
+            return
+        }
+        teardownEventTap()
+        guard installEventTap() else {
+            status = "macOS could not start input monitoring. Refresh permissions or restart Quill."
+            return
+        }
+        isEnabled = true
+        resetTyping(atBeginning: true)
+        configureDuration()
+        diagnostics.lastEventCategory = "enabled"
+        status = "Expansion is enabled. Excluded apps, secure input and unsupported editors are skipped."
+    }
+
+    private func installEventTap() -> Bool {
         let mask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .flagsChanged]
             .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         let callback: CGEventTapCallBack = { _, type, event, context in
@@ -107,17 +253,28 @@ import Observation
             return Unmanaged.passUnretained(event)
         }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-                                         eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+                                          eventsOfInterest: mask, callback: callback,
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque()),
               let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            status = "macOS could not start input monitoring. Refresh permissions or restart Quill."; return
+            return false
         }
-        self.tap = tap; self.source = source
+        self.tap = tap
+        self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        isEnabled = true
-        configureDuration()
-        status = "Expansion is enabled. Excluded apps, secure input and unsupported editors are skipped."
+        return CGEvent.tapIsEnabled(tap: tap)
     }
+
+    private func teardownEventTap() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        source = nil
+        tap = nil
+    }
+
     private func configureDuration() {
         expiration?.cancel(); expiration = nil
         defaults.set(duration == .always, forKey: "expansionAcrossLaunches")
@@ -131,83 +288,221 @@ import Observation
             }
         }
     }
+
     func pause() {
         expiration?.cancel(); expiration = nil; endsAt = nil
         defaults.set(false, forKey: "expansionAcrossLaunches")
         pending?.cancel(); pending = nil
         resetTyping()
         prompt.cancel(); awaitingFields = false; formTransaction = nil
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
-        source = nil; tap = nil; isEnabled = false; status = "Paused. No input monitoring is active."
+        teardownEventTap()
+        isEnabled = false
+        diagnostics.lastEventCategory = "paused"
+        status = "Paused. No input monitoring is active."
     }
-    private func receive(_ type: CGEventType, event: CGEvent) {
-        // Generated selection/paste keys must never recursively match or cancel their transaction.
-        guard event.getIntegerValueField(.eventSourceUserData) != PasteExpansionTarget.eventMarker else { return }
-        if type != .keyDown && type != .tapDisabledByTimeout && type != .tapDisabledByUserInput {
-            if type != .flagsChanged || !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty {
-                resetTyping()
-                if !inserting { pending?.cancel(); pending = nil }
+
+    /// Pure decision helper for tap recovery, kept testable without a live CGEventTap.
+    nonisolated static func evaluateTapRecovery(
+        permissionsGranted: Bool,
+        reenable: () -> Bool,
+        recreate: () -> Bool
+    ) -> TapRecoveryOutcome {
+        guard permissionsGranted else { return .pausedPermissionRevoked }
+        if reenable() { return .reenabled }
+        if recreate() { return .recreated }
+        return .failed
+    }
+
+    @discardableResult
+    private func ensureTapHealthy(reason: String) -> TapRecoveryOutcome {
+        guard isEnabled else { return .failed }
+        if let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) {
+            return .reenabled
+        }
+        return recoverTap(reason: reason)
+    }
+
+    @discardableResult
+    private func recoverTap(reason: String) -> TapRecoveryOutcome {
+        accessibilityGranted = AXIsProcessTrusted()
+        inputGranted = CGPreflightListenEventAccess()
+        let outcome = Self.evaluateTapRecovery(
+            permissionsGranted: accessibilityGranted && inputGranted,
+            reenable: {
+                guard let tap, CFMachPortIsValid(tap) else { return false }
+                CGEvent.tapEnable(tap: tap, enable: true)
+                return CGEvent.tapIsEnabled(tap: tap)
+            },
+            recreate: {
+                teardownEventTap()
+                return installEventTap()
             }
+        )
+        switch outcome {
+        case .reenabled:
+            diagnostics.tapReenabledCount += 1
+            diagnostics.lastEventCategory = "tap_reenabled_\(reason)"
+            Self.logger.info("Re-enabled event tap after \(reason, privacy: .public)")
+        case .recreated:
+            diagnostics.tapRecreatedCount += 1
+            diagnostics.lastEventCategory = "tap_recreated_\(reason)"
+            Self.logger.info("Recreated event tap after \(reason, privacy: .public)")
+        case .pausedPermissionRevoked:
+            pause()
+            status = "Permission was revoked. Expansion is paused."
+            diagnostics.lastEventCategory = "permission_revoked"
+            Self.logger.notice("Paused expansion after \(reason, privacy: .public): permission revoked")
+        case .failed:
+            pause()
+            status = "macOS stopped monitoring. Enable again after reviewing permissions."
+            diagnostics.lastEventCategory = "tap_recovery_failed"
+            Self.logger.error("Failed to recover event tap after \(reason, privacy: .public)")
+        }
+        return outcome
+    }
+
+    /// Hot-path event tap callback. Performs zero synchronous AX IPC or disk I/O
+    /// so macOS never disables the tap for timeout.
+    private func receive(_ type: CGEventType, event: CGEvent) {
+        let isSelfEvent = event.getIntegerValueField(.eventSourceUserData) == PasteExpansionTarget.eventMarker
+        if isSelfEvent { return }
+
+        if type == .tapDisabledByTimeout {
+            diagnostics.tapDisabledByTimeoutCount += 1
+            guard isEnabled else { return }
+            recoverTap(reason: "timeout")
             return
         }
-        guard !inserting else { resetTyping(); return }
-        pending?.cancel(); pending = nil
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            pause(); status = "macOS stopped monitoring. Enable again after reviewing permissions."; return
+        if type == .tapDisabledByUserInput {
+            diagnostics.tapDisabledByUserInputCount += 1
+            guard isEnabled else { return }
+            recoverTap(reason: "user_input")
+            return
         }
+
         guard isEnabled, !awaitingFields else { return }
-        refreshPermissions()
-        guard isEnabled, !IsSecureEventInputEnabled() else { resetTyping(); status = "Suspended while secure input is active."; return }
-        guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty,
-              event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
-              let app = NSWorkspace.shared.frontmostApplication, let bundleID = app.bundleIdentifier,
-              bundleID != Bundle.main.bundleIdentifier, policy.allows(bundleID) else { resetTyping(); return }
-        let characters = ExpansionKeyboardText.characters(for: event)
-        let key = event.getIntegerValueField(.keyboardEventKeycode)
-        // IME candidate keystrokes are not committed text. Inspect only after Return commits.
-        guard isDirectKeyboardLayout() || Self.isCompositionCommit(key) else { resetTyping(); return }
-        let pid = app.processIdentifier
-        guard let originalFocus = AccessibilityTextTarget.focusedElement(pid: pid) else { resetTyping(); return }
-        if typingPID != pid || typingFocus.map({ !CFEqual($0, originalFocus) }) ?? true || event.timestamp &- lastTypingTime > 5_000_000_000 {
-            typing.reset(atBeginning: PasteExpansionTarget.capture(pid: pid)?.selection?.location == 0)
+        if inserting {
+            if type == .keyDown { resetTyping() }
+            return
         }
-        typingPID = pid; typingFocus = originalFocus; lastTypingTime = event.timestamp
-        if key == kVK_Delete { typing.backspace(); return }
-        guard !Self.nonTextKeys.contains(key) else { resetTyping(); return }
-        if characters.isEmpty { typing.reset() } else { typing.append(characters) }
-        guard Self.isTextTrigger(key: key, characters: characters, policy: policy) else { return }
-        let buffered = typing
+
+        let input: ExpansionTypingEngine.InputEvent
+        switch type {
+        case .flagsChanged:
+            let hasShortcut = !event.flags.intersection([.maskCommand, .maskControl]).isEmpty
+            input = .flagsChanged(hasShortcutModifier: hasShortcut, isSelfEvent: false)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            input = .pointerOrScroll(isSelfEvent: false)
+        case .keyDown:
+            if frontmostPID == nil || frontmostBundleID == nil {
+                updateFrontmostApplication(NSWorkspace.shared.frontmostApplication)
+            }
+            guard let pid = frontmostPID, let bundleID = frontmostBundleID else {
+                resetTyping()
+                return
+            }
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            let hasShortcut = !event.flags.intersection([.maskCommand, .maskControl]).isEmpty
+            let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let characters = hasShortcut ? "" : ExpansionKeyboardText.characters(for: event)
+            input = .keyDown(.init(
+                keyCode: keyCode,
+                characters: characters,
+                hasShortcutModifier: hasShortcut,
+                isAutorepeat: isAutorepeat,
+                isDirectLayout: isDirectKeyboardLayout(),
+                timestampNanos: event.timestamp,
+                pid: pid,
+                bundleID: bundleID,
+                isSelfEvent: false,
+                isSecureInput: IsSecureEventInputEnabled()
+            ))
+        default:
+            return
+        }
+
+        let decision = engine.process(
+            input,
+            library: store.library,
+            policy: policy,
+            selfBundleID: Bundle.main.bundleIdentifier
+        )
+
+        switch decision {
+        case .ignore:
+            return
+        case .suspendedSecureInput:
+            pending?.cancel(); pending = nil
+            status = "Suspended while secure input is active."
+        case .reset, .buffered:
+            pending?.cancel(); pending = nil
+        case let .candidate(match, matchedText, pid, bundleID):
+            scheduleExpansionCheck(
+                pid: pid,
+                bundleID: bundleID,
+                appName: frontmostAppName,
+                bufferedMatch: match,
+                bufferedText: matchedText
+            )
+        case let .triggerCheckNeeded(pid, bundleID):
+            scheduleExpansionCheck(
+                pid: pid,
+                bundleID: bundleID,
+                appName: frontmostAppName,
+                bufferedMatch: nil,
+                bufferedText: nil
+            )
+        }
+    }
+
+    private func scheduleExpansionCheck(
+        pid: pid_t,
+        bundleID: String,
+        appName: String?,
+        bufferedMatch: ExpansionMatch?,
+        bufferedText: String?
+    ) {
+        pending?.cancel()
         let method = insertionMethod
         pending = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
+            // Short settle window so the target app commits the triggering keystroke into its editor.
+            do { try await Task.sleep(for: .milliseconds(15)) } catch { return }
             guard let self, !Task.isCancelled, self.isEnabled, !self.store.isBusy,
-                  self.policy.allows(bundleID) else { return }
+                  !IsSecureEventInputEnabled(),
+                  self.policy.allows(bundleID),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+
             let destination: ExpansionDestination?
             switch method {
             case .directText: destination = AccessibilityTextTarget.capture(pid: pid).map(ExpansionDestination.direct)
             case .nativePaste: destination = PasteExpansionTarget.capture(pid: pid).map(ExpansionDestination.paste)
             }
+
             guard let target = destination else {
-                self.resetTyping()
-                self.status = method == .directText
-                    ? "\(app.localizedName ?? "This editor") does not expose writable text. Choose Native Paste in Expansion settings for broader compatibility."
-                    : "\(app.localizedName ?? "This editor") does not expose a safe editable field, or its input is protected."
+                // Only surface an editor compatibility error when an abbreviation actually matched.
+                if bufferedMatch != nil {
+                    self.resetTyping()
+                    self.status = method == .directText
+                        ? "\(appName ?? "This editor") does not expose writable text. Choose Native Paste in Expansion settings for broader compatibility."
+                        : "\(appName ?? "This editor") does not expose a safe editable field, or its input is protected."
+                }
                 return
             }
-            guard CFEqual(target.element, originalFocus) else { self.resetTyping(); return }
-            let match: ExpansionMatch?
-            let source: String
+
+            let match: ExpansionMatch
+            let suffix: String
             if let text = target.text, let caret = target.caret {
-                source = text
-                match = AbbreviationMatcher.match(text: text, caret: caret, library: self.store.library, policy: self.policy)
+                guard let axMatch = AbbreviationMatcher.match(text: text, caret: caret, library: self.store.library, policy: self.policy),
+                      let range = Range(axMatch.range, in: text) else { return }
+                match = axMatch
+                suffix = String(text[range])
             } else {
-                source = buffered.text
-                match = buffered.match(library: self.store.library, policy: self.policy)
+                guard let bufferedMatch, let bufferedText else { return }
+                match = bufferedMatch
+                suffix = bufferedText
             }
-            guard let match, let range = Range(match.range, in: source),
-                  let snippet = self.store.library.snippets.first(where: { $0.id == match.snippetID }) else { return }
-            let suffix = String(source[range])
+
+            guard let snippet = self.store.library.snippets.first(where: { $0.id == match.snippetID }) else { return }
             do {
                 let rendered = try TemplateRenderer.render(snippet, library: self.store.library)
                 if rendered.fields.isEmpty {
@@ -242,44 +537,36 @@ import Observation
                         }
                     }
                 }
-            } catch { self.status = error.localizedDescription }
+            } catch {
+                self.diagnostics.expansionsFailedCount += 1
+                self.diagnostics.lastEventCategory = "expansion_failed"
+                self.status = error.localizedDescription
+            }
         }
     }
+
     private func insert(_ result: RenderResult, target: ExpansionDestination, match: ExpansionMatch, suffix: String, snippet: Snippet) async throws {
         // Accessibility insertion and cursor preview share the exact visible-text projection.
         let output = try result.plainTextResult()
         inserting = true
-        defer { inserting = false; resetTyping() }
+        defer { inserting = false; resetTyping(atBeginning: false) }
         let inserted = try await target.replace(match, suffix: suffix, with: output)
         if inserted.confirmed {
+            diagnostics.expansionsConfirmedCount += 1
+            diagnostics.lastEventCategory = "expansion_confirmed"
             store.statistics.recordExpansion(outputCharacters: output.text.count, abbreviationCharacters: snippet.abbreviation.count)
-            status = inserted.cursorPlaced ? "Expanded \(snippet.title)." : "Expanded \(snippet.title), but this editor could not position the cursor."
+            status = inserted.cursorPlaced
+                ? "Expanded \(snippet.title)."
+                : "Expanded \(snippet.title), but this editor could not position the cursor."
         } else {
+            diagnostics.expansionsUnconfirmedCount += 1
+            diagnostics.lastEventCategory = "expansion_unconfirmed"
             status = "Sent \(snippet.title) using native paste. This editor does not confirm its text; check the result."
         }
     }
-    private static let nonTextKeys: Set<Int64> = Set([
-        kVK_Delete, kVK_ForwardDelete, kVK_Escape, kVK_Help,
-        kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
-        kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ANSI_KeypadClear,
-        kVK_JIS_Kana, kVK_JIS_Eisu,
-        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8,
-        kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15,
-        kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20
-    ].map(Int64.init))
-
-    private static func isCompositionCommit(_ key: Int64) -> Bool {
-        key == kVK_Return || key == kVK_ANSI_KeypadEnter
-    }
 
     static func isTextTrigger(key: Int64, characters: String, policy: ExpansionPolicy) -> Bool {
-        guard !nonTextKeys.contains(key) else { return false }
-        // Text targets remain authoritative; hardware CGEvents need not carry Unicode text.
-        if policy.trigger == .immediately { return true }
-        return characters.contains(where: { policy.delimiters.contains($0) }) ||
-            (isCompositionCommit(key) && policy.delimiters.contains("\n")) ||
-            (key == kVK_Tab && policy.delimiters.contains("\t")) ||
-            (key == kVK_Space && policy.delimiters.contains(" "))
+        ExpansionTypingEngine.isTextTrigger(key: key, characters: characters, policy: policy)
     }
 
     private func isDirectKeyboardLayout() -> Bool {
@@ -287,6 +574,7 @@ import Observation
               let type = TISGetInputSourceProperty(input, kTISPropertyInputSourceType) else { return false }
         return CFEqual(Unmanaged<CFString>.fromOpaque(type).takeUnretainedValue(), kTISTypeKeyboardLayout)
     }
+
     private func persistPolicy() {
         if let data = try? JSONEncoder().encode(policy) { defaults.set(data, forKey: "expansionPolicy") }
     }

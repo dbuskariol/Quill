@@ -26,6 +26,7 @@
 		35B08ED74ABA7B0E4BF813C6 /* LocalStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B39D0005329154515646019 /* LocalStatistics.swift */; };
 		35CADCEC638CABDE8095E5F7 /* AccessibilityTextTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D2174821AC01CBEE46EE6B /* AccessibilityTextTarget.swift */; };
 		35D980E754D48CDDB3D83E37 /* GroupManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 313E5884540DCC298017F7DC /* GroupManagementView.swift */; };
+		36257290049B6B8ACA882674 /* ExpansionReliabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4EB796FFC0ADF3093EC979C /* ExpansionReliabilityTests.swift */; };
 		3903182A33C61BFD3F8D7AAB /* LibraryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3956130EF97824DDCD761FC /* LibraryRepository.swift */; };
 		3E47910432CB16DA779FCE18 /* FormattedContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FAC0F07321E07093ADFB74A /* FormattedContent.swift */; };
 		3ED3EBA4187B150F49AE4379 /* ExpansionSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50E30E28C8A50CB660C8D1FC /* ExpansionSettingsView.swift */; };
@@ -156,6 +157,7 @@
 		96A9AB010286E2313E43C2E6 /* CommandHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandHistory.swift; sourceTree = "<group>"; };
 		97E1C309F943D8E40F1CF8B4 /* LibraryDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDatabase.swift; sourceTree = "<group>"; };
 		9DD607DFB83009FE4EF6CB19 /* QuillTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuillTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A4EB796FFC0ADF3093EC979C /* ExpansionReliabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpansionReliabilityTests.swift; sourceTree = "<group>"; };
 		A59A4125125DA0522AFA540D /* TemplateFieldsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateFieldsView.swift; sourceTree = "<group>"; };
 		ADE4ED2D9B888FF0E3D21E1A /* CustomMacrosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomMacrosView.swift; sourceTree = "<group>"; };
 		AEC93ACE0AA68BE147EE75B2 /* QuillFileTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillFileTypes.swift; sourceTree = "<group>"; };
@@ -228,6 +230,7 @@
 				0C5D869C845BCD10EAE7F76D /* CommandSearchTests.swift */,
 				B4DF48D9D6D181047408720B /* CustomMacroTests.swift */,
 				FA268F78A06B6525D37F21ED /* ExpansionCompatibilityTests.swift */,
+				A4EB796FFC0ADF3093EC979C /* ExpansionReliabilityTests.swift */,
 				36A15AFB30696396A6A1408C /* ItemHistoryTests.swift */,
 				8BB216ACB9DACABCC2BEE340 /* LibraryRepositoryTests.swift */,
 				B12F3349D882426BBF56BBF4 /* LocalStatisticsTests.swift */,
@@ -549,6 +552,7 @@
 				2C1E7D11442DBA0C9C8560DE /* CommandSearchTests.swift in Sources */,
 				400DA8187BE8D29906CEFEE9 /* CustomMacroTests.swift in Sources */,
 				5FA206EEB3EB4F3BE272ADE1 /* ExpansionCompatibilityTests.swift in Sources */,
+				36257290049B6B8ACA882674 /* ExpansionReliabilityTests.swift in Sources */,
 				AC9D1BA1D8F3A8B35F69FB0A /* ItemHistoryTests.swift in Sources */,
 				99ADB4EBA8AEA0726FB1476D /* LibraryRepositoryTests.swift in Sources */,
 				D20F5C433AB58D8B9414D6C2 /* LocalStatisticsTests.swift in Sources */,
@@ -659,7 +663,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application: Daniel Buskariol (BJCVJ5G7MJ)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = BJCVJ5G7MJ;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -679,7 +683,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.6;
+				MARKETING_VERSION = 0.1.7;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -745,7 +749,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application: Daniel Buskariol (BJCVJ5G7MJ)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = BJCVJ5G7MJ;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -759,7 +763,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.6;
+				MARKETING_VERSION = 0.1.7;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

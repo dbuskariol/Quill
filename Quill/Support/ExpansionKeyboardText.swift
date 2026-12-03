@@ -22,6 +22,7 @@ import Carbon
         var modifiers: UInt32 = 0
         if event.flags.contains(.maskShift) { modifiers |= UInt32(shiftKey) }
         if event.flags.contains(.maskAlphaShift) { modifiers |= UInt32(alphaLock) }
+        if event.flags.contains(.maskAlternate) { modifiers |= UInt32(optionKey) }
         var dead: UInt32 = 0
         var length = 0
         let status = UCKeyTranslate(layout, UInt16(key), UInt16(kUCKeyActionDown), modifiers >> 8,
